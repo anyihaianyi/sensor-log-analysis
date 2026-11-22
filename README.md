@@ -48,11 +48,74 @@ python src/plot_sensor.py
 | `day6_train.py` | 最小训练循环（y = 3x + 2 拟合） |
 | `day7.py` | 回炉重写：自动求导 + 梯度累加对照 |
 
+## 卷积实验（W6）
+
+不调用框架，用两层 for 循环自己实现 3×3 卷积，再用六种核对同一张照片做处理：
+
+![六种卷积核](figs/w6_kernel_grid.png)
+
+| 核 | 作用 | 现象 |
+|---|---|---|
+| identity | 原样输出（对照组） | 与原图无差别 |
+| blur | 邻域平均 | 网格纹理变软 |
+| sobel_x | 竖直边缘 | 只留滚轮竖边、鼠标左右轮廓 |
+| sobel_y | 水平边缘 | 只留桌面横向木纹 |
+| sharpen | 强化边缘 | 木纹和网格纹变硬 |
+| emboss | 浮雕 | 一侧亮一侧暗 |
+
+### 手写实现 vs PyTorch
+
+`conv2d_naive`（numpy，约 40 行）与 `F.conv2d(img, k, groups=3)` 逐元素一致：
+
+```python
+np.allclose(out_naive.transpose(2, 0, 1), out_fw[0].numpy(), atol=1e-3)   # → True
+```
+
+### 速度实测
+
+同一张 480×270 三通道图，一次 3×3 卷积：
+
+| 做法 | 单次耗时 | 相对手写 |
+|---|---|---|
+| 手写 numpy 双层循环 | ~1740 ms | 1× |
+| `F.conv2d`（CPU） | ~0.13 ms | ~13000× |
+| `F.conv2d`（GPU，RTX 5060） | ~0.037 ms | ~47000× |
+
+差距不来自语言本身：PyTorch 是 C++ 实现 + 24 线程 + oneDNN 优化内核，三层叠加才有这个量级。
+
+### 卷积 → 池化
+
+![池化](figs/w6_pooling.png)
+
+同一张 Sobel 特征图做三次 2×2 max pooling：
+`(268, 478) → (134, 239) → (67, 119) → (33, 59)`
+
+鼠标变成几个亮块，但**位置没变**——这就是卷积网络里"平移不变性"的来处。
+
+### 代码
+
+| 文件 | 内容 |
+|---|---|
+| `learn/vision/d1_image.py` | 读图：shape / dtype / 三通道拆解 / 0—255 与 0—1 的坑 |
+| `learn/vision/d2_pixels.py` | 纯切片改像素：裁剪、翻转、灰度、提亮、二值化 |
+| `learn/vision/d3_conv_manual.py` | **手写 3×3 卷积** + 恒等核验证 + Sobel |
+| `learn/vision/d4_kernels.py` | 六种核对比图 |
+| `learn/vision/d5_torch_conv.py` | 框架版结果验证 + 三档测速 |
+| `learn/vision/d6_pool_detect.py` | 池化 + 目标检测概念 |
+| `learn/vision/d7.py` | 回炉重写 `conv2d_naive`（不看资料） |
+
+手写笔记：`figs/w6_notes.jpg`
+
 ## 历史错误
 
 - matplotlib 中文变方块 —— 需设 `font.sans-serif`，Windows 用 `Microsoft YaHei`
 - `ax[0] = plt.plot(...)` 后报 AttributeError —— `plot()` 返回列表不是 Axes，赋值覆盖了 Axes 
 - 绝对路径导致更换设备无法使用 —— 改用 `__file__` 推算
+- `imshow` 传 4 维张量报 `Invalid shape (1,1,H,W)` —— 张量取 `[0, 0]` 变回 `(H,W)` 再画
+- `vmin/vmax` 对 **RGB 图像无效** —— 只对单通道 + colormap 生效；彩色图按 dtype 判范围（float→0—1，int→0—255）
+- `torch.tensor(整数列表)` 默认 **int64** —— 卷积核必须 `dtype=torch.float32`，否则报 `FloatTensor and LongTensor`
+- `.to("cuda")` **不接返回值** —— 张量不动，且不报错，只是全程在 CPU 上算
+- `uint8` 直接加减会**回绕** —— `234+50→28`、`96-97→255`；算之前先转 `float32` 或 `int16`
 
 ## 作者
 
